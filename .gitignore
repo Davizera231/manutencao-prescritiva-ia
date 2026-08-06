@@ -1,9 +1,8 @@
-# Dados (grandes / fornecidos externamente -- ver README "Como rodar")
 data/*.csv
 data/*.xlsx
+data/*.db
 !data/.gitkeep
 
-# Python
 __pycache__/
 *.pyc
 .ipynb_checkpoints/
@@ -11,9 +10,7 @@ __pycache__/
 .venv/
 venv/
 
-# Streamlit
 .streamlit/
 
-# SO
 .DS_Store
 Thumbs.db
