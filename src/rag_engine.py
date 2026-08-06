@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from .fault_taxonomy import DOCUMENTED_FAULT_FAMILIES
 from .document_store import DocumentStore
-from .llm_client import LLMClient, StubLLMClient
+from .llm_client import LLMClient, get_default_client
 
 SYSTEM_PROMPT = (
     "Você é um assistente de manutenção prescritiva industrial. Responda "
@@ -25,7 +25,7 @@ MIN_RETRIEVAL_SCORE = 0.08
 class RAGEngine:
     def __init__(self, doc_store: DocumentStore, llm_client: LLMClient = None):
         self.doc_store = doc_store
-        self.llm_client = llm_client or StubLLMClient()
+        self.llm_client = llm_client or get_default_client()
 
     def generate_instruction(self, fault_family: str, pergunta_usuario: str = None) -> dict:
         if fault_family not in DOCUMENTED_FAULT_FAMILIES:
