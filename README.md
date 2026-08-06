@@ -74,17 +74,26 @@ Módulos (`src/`): `fault_taxonomy.py` → `data_processing.py` → `similarity_
   saia para fora, e funciona mesmo se a fábrica tiver internet instável/restrita.
 - **Hardware alvo definido no enunciado:** estação comercial, até 32GB RAM + GPU 16GB VRAM
   dedicados, para a **inferência final** (o treino pode usar HPC à parte).
-- **LLM local dimensionado pra esse teto:** um modelo na faixa de 7–14B parâmetros
-  quantizado (Q4_K_M, ~4-9GB de VRAM) cabe com folga em 16GB, deixando espaço pro contexto.
-  Levantamento feito em 05/08/2026 aponta Qwen 3 14B (via Ollama) como boa relação
-  custo/benefício pra esse teto, com Gemma 3 12B como alternativa mais forte em português.
-  Ver `src/llm_client.py` (`OllamaLLMClient`, pronto pra ativar).
-- **Por que o protótipo usa um Stub em vez do LLM local de verdade:** o ambiente onde este
-  projeto foi montado tinha pouco disco disponível pra baixar um modelo de vários GB.
-  `StubLLMClient` gera a instrução de forma extrativa/determinística a partir dos mesmos
-  trechos que um LLM real receberia — o pipeline roda fim a fim e é 100% demonstrável sem
-  depender de download nem de chave de API. Trocar para produção é alterar 1 linha
-  (`RAGEngine(doc_store, llm_client=OllamaLLMClient())`), sem tocar no resto do pipeline.
+- **LLM local escolhido: o menor modelo prático, não o maior que cabe.** `OllamaLLMClient`
+  usa por padrão `qwen2.5:0.5b` (500M parâmetros, ~400MB quantizado) -- roda em CPU, sem
+  precisar da GPU de 16GB pra nada. Decisão consciente: quem carrega a qualidade da resposta
+  é o RAG (o trecho certo do documento já vem recuperado antes do LLM entrar); o modelo só
+  precisa reformular um texto que já está correto, não "saber" nada sozinho -- um modelo
+  grande ali é custo sem ganho proporcional pra esse papel específico. O teto de 16GB VRAM
+  do enunciado continua disponível caso se decida priorizar qualidade de texto sobre custo
+  (trocar só o parâmetro `model=` por algo maior, ex. `qwen2.5:14b`), mas isso não é a
+  configuração padrão daqui.
+- **Ativação:** `LLM_BACKEND=ollama OLLAMA_MODEL=qwen2.5:0.5b streamlit run app/dashboard.py`
+  (ou a mesma variável antes de `python -m tests.test_scenarios`). Sem essa variável de
+  ambiente, roda `StubLLMClient` -- determinístico, sem custo, sem depender de rede.
+- **O que foi testado e o que não foi.** A troca `stub -> Ollama` é só variável de ambiente
+  (`src/llm_client.py:get_default_client`), e o parsing da resposta do `OllamaLLMClient` foi
+  testado com um mock fiel ao formato documentado da API do Ollama (`/api/chat`, campo
+  `message.content`). O que **não** foi possível testar aqui: uma chamada real a um Ollama
+  rodando de verdade -- o ambiente onde este projeto foi montado bloqueia
+  `ollama.com`/`registry.ollama.ai` na rede (só libera PyPI/npm/GitHub). Antes da entrega,
+  rodar uma vez `ollama pull qwen2.5:0.5b` seguido de `ollama run qwen2.5:0.5b "teste"` pra
+  confirmar que baixa e responde na sua máquina.
 
 ## Decisões técnicas e por quê
 
@@ -176,6 +185,9 @@ python -m tests.test_scenarios
 
 # 3. suba o dashboard
 streamlit run app/dashboard.py
+
+# opcional -- ativa o LLM local de verdade em vez do stub (ver "Arquitetura técnica")
+# LLM_BACKEND=ollama OLLAMA_MODEL=qwen2.5:0.5b streamlit run app/dashboard.py
 ```
 
 A notebook `notebooks/01_eda.ipynb` já foi executada (outputs salvos) — pode só abrir e ler,
@@ -199,9 +211,10 @@ ou rodar de novo (`jupyter notebook` / VS Code / Colab).
 
 ## Limitações conhecidas e próximos passos
 
-- `StubLLMClient` é extrativo/determinístico, não um LLM de verdade — trocar por
-  `OllamaLLMClient` (já implementado, só falta `ollama pull qwen3:14b` no ambiente de
-  produção) é o primeiro próximo passo.
+- `StubLLMClient` é extrativo/determinístico, não um LLM de verdade — ativar o real é
+  `LLM_BACKEND=ollama` + `ollama pull qwen2.5:0.5b` na máquina que roda o projeto (não
+  testado ao vivo neste ambiente de prototipagem por bloqueio de rede -- ver "Arquitetura
+  técnica de implantação industrial").
 - k-NN com voto majoritário simples é sensível em regiões onde duas famílias se
   sobrepõem (ver "lote antigo" na EDA, Seção 4) — próximo passo natural é ponderar o voto
   pelo inverso da distância, ou investigar a causa da diferença entre lotes de coleta.
@@ -224,3 +237,7 @@ ou rodar de novo (`jupyter notebook` / VS Code / Colab).
 - **v0.2.0** — fecha a seta "database" do diagrama (histórico de eventos em SQLite),
   chat de verdade (`st.chat_input`/`st.chat_message`), upload de arquivo (.txt/.pdf)
   pra novo documento orientativo.
+- **v0.3.0** — troca de LLM real vira variável de ambiente (`LLM_BACKEND`), modelo local
+  padrão passa a ser o menor prático (`qwen2.5:0.5b`) em vez de um modelo grande de 14B só
+  citado em documentação -- prioriza o que dá pra rodar/testar de fato sobre o que parece
+  melhor no papel.
