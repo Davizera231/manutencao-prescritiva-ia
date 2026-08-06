@@ -8,6 +8,8 @@ classificação fechada), cruza com a documentação técnica da empresa (RAG) e
 instrução de correção — **ou recusa explicitamente**, quando não existe documento para o
 problema identificado, em vez de inventar uma resposta.
 
+`banner.csv` é o substituto do "banco de dados corporativo" citado no texto de negócio do enunciado (o case entrega os dados já como arquivo, não como acesso a um banco real) -- e o pipeline agora também **escreve de volta**: cada evento analisado é persistido em SQLite (`src/event_log.py`), fechando a seta bidirecional do diagrama entre "Solução Desenvolvida" e "database".
+
 ## Sumário
 
 - [Arquitetura](#arquitetura)
@@ -61,7 +63,7 @@ problema identificado, em vez de inventar uma resposta.
 ```
 
 Módulos (`src/`): `fault_taxonomy.py` → `data_processing.py` → `similarity_engine.py` →
-`document_store.py` → `llm_client.py` → `rag_engine.py` → `pipeline.py` (orquestra tudo).
+`document_store.py` → `llm_client.py` → `rag_engine.py` → `event_log.py` → `pipeline.py` (orquestra tudo, incluindo a gravação no histórico).
 
 ### Arquitetura técnica de implantação industrial
 
@@ -153,6 +155,7 @@ colados no nome (`_pos_2`, `_adxl_0/1`, `_carga`, `_novo`/`_antigo`) e erros de 
 │   ├── document_store.py     # TF-IDF sobre os documentos orientativos
 │   ├── llm_client.py         # Stub (ativo) + esqueletos Ollama/API
 │   ├── rag_engine.py         # recuperação + geração + regra de recusa
+│   ├── event_log.py          # persistência (SQLite) dos eventos analisados
 │   └── pipeline.py           # orquestra tudo (usado pelo dashboard e pelos testes)
 ├── tests/
 │   └── test_scenarios.py     # os 3 cenários obrigatórios + 1 caso extra
@@ -189,7 +192,9 @@ ou rodar de novo (`jupyter notebook` / VS Code / Colab).
 | Só responder o que tem documento (recusa) | `RAGEngine.generate_instruction` — GATE 1 e GATE 2 |
 | Apresentação visual (dashboard/gráficos/chat) | `app/dashboard.py` |
 | Tipo de defeito / quantidade / frequência / contexto | `SimilarityEngine.analyze_event` |
-| Novos documentos orientativos via interação | `DocumentStore.add_document` + seção 3 do dashboard |
+| Novos documentos orientativos via interação | `DocumentStore.add_document` + seção 4 do dashboard (upload .txt/.pdf) |
+| Chat de interação com o usuário | `app/dashboard.py` seção 3 (`st.chat_input`/`st.chat_message`) |
+| Histórico de eventos (seta bidirecional "database" do diagrama) | `src/event_log.py` (SQLite) + seção 5 do dashboard |
 | Demonstração com dados de teste | `tests/test_scenarios.py` (IDs fixos e reprodutíveis) |
 
 ## Limitações conhecidas e próximos passos
@@ -203,6 +208,19 @@ ou rodar de novo (`jupyter notebook` / VS Code / Colab).
 - TF-IDF é suficiente para 6 documentos; não escala indefinidamente — migrar para
   embeddings neurais (sentence-transformers) + Chroma/Qdrant se a base documental crescer
   muito ou passar a ter mais sobreposição de vocabulário entre categorias.
-- Diferenciais não implementados por prioridade de prazo: API própria (FastAPI) e
-  deploy containerizado (Docker) — a interface de `pipeline.analyze_new_event()` já foi
-  desenhada pensando em virar endpoint de API sem refatoração.
+- `EventLog` grava em SQLite local (arquivo `data/eventos_analisados.db`) — suficiente
+  pra demonstrar o fechamento do ciclo (histórico cresce com o uso), mas num ambiente
+  multi-usuário de verdade isso viraria Postgres/um serviço de banco compartilhado.
+- Diferencial não implementado por prioridade de prazo: API própria (FastAPI) e deploy
+  containerizado (Docker) — a interface de `pipeline.analyze_new_event()` já foi desenhada
+  pensando em virar endpoint de API sem refatoração. Bancos de Dados **já é implementado**
+  (SQLite via `event_log.py`).
+
+## Versões
+
+- **v0.1.0** — pipeline completo (similaridade + RAG + recusa + dashboard), sem
+  persistência de evento, chat como caixa de texto única, cadastro de documento por
+  colar texto.
+- **v0.2.0** — fecha a seta "database" do diagrama (histórico de eventos em SQLite),
+  chat de verdade (`st.chat_input`/`st.chat_message`), upload de arquivo (.txt/.pdf)
+  pra novo documento orientativo.
