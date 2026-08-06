@@ -1,0 +1,19 @@
+# Dados (grandes / fornecidos externamente -- ver README "Como rodar")
+data/*.csv
+data/*.xlsx
+!data/.gitkeep
+
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+*.egg-info/
+.venv/
+venv/
+
+# Streamlit
+.streamlit/
+
+# SO
+.DS_Store
+Thumbs.db
