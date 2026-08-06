@@ -3,13 +3,16 @@ from __future__ import annotations
 from .fault_taxonomy import classify_fault
 from .similarity_engine import SimilarityEngine
 from .rag_engine import RAGEngine
+from .event_log import EventLog
 
-def analyze_new_event(event: dict, engine: SimilarityEngine, rag: RAGEngine, pergunta_usuario: str = None) -> dict:
+
+def analyze_new_event(event: dict, engine: SimilarityEngine, rag: RAGEngine,
+                       pergunta_usuario: str = None, event_log: EventLog = None) -> dict:
     rotulo_operador = event.get("fault")
     classificacao_operador = classify_fault(rotulo_operador) if rotulo_operador else None
 
     if classificacao_operador and classificacao_operador["category"] == "estado_operacional":
-        return {
+        resultado = {
             "status": "estado_operacional",
             "tipo_defeito": None,
             "detalhe": f'Evento rotulado pelo operador como estado operacional "{classificacao_operador["family"]}", não uma falha.',
@@ -18,13 +21,16 @@ def analyze_new_event(event: dict, engine: SimilarityEngine, rag: RAGEngine, per
             "instrucoes_solucao": None,
             "evidencia": None,
         }
+        if event_log is not None:
+            event_log.registrar(event, resultado)
+        return resultado
 
     resultado_similaridade = engine.analyze_event(event)
     tipo_defeito = resultado_similaridade["tipo_defeito"]
 
     resultado_rag = rag.generate_instruction(tipo_defeito, pergunta_usuario=pergunta_usuario)
 
-    return {
+    resultado = {
         "status": resultado_rag["status"],
         "tipo_defeito": tipo_defeito,
         "confianca_deteccao": resultado_similaridade["confianca_vizinhanca"],
@@ -45,3 +51,6 @@ def analyze_new_event(event: dict, engine: SimilarityEngine, rag: RAGEngine, per
             "fontes_documentais": resultado_rag["fontes"],
         },
     }
+    if event_log is not None:
+        event_log.registrar(event, resultado)
+    return resultado
