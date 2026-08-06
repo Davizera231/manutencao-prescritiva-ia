@@ -1,11 +1,14 @@
 from __future__ import annotations
 from abc import ABC, abstractmethod
+import os
 import re
+
 
 class LLMClient(ABC):
     @abstractmethod
     def generate(self, system_prompt: str, context: str, question: str) -> str:
         ...
+
 
 _ACAO_RE = re.compile(
     r"^(\d+\.\s+|[-•]\s*)?(Aplicar|Limpar|Verificar|Corrigir|Substituir|Instalar|Ajustar|Remover|"
@@ -13,8 +16,8 @@ _ACAO_RE = re.compile(
     re.IGNORECASE,
 )
 
-class StubLLMClient(LLMClient):
 
+class StubLLMClient(LLMClient):
     def generate(self, system_prompt: str, context: str, question: str) -> str:
         linhas = [l.strip("•-* ").strip() for l in context.splitlines() if l.strip()]
         linhas = [l for l in linhas if not l.startswith("[Fonte:")]
@@ -34,9 +37,9 @@ class StubLLMClient(LLMClient):
             partes.extend(f"- {l}" for l in linhas[:6])
         return "\n".join(partes)
 
-class OllamaLLMClient(LLMClient):
 
-    def __init__(self, model: str = "qwen3:14b", host: str = "http://localhost:11434"):
+class OllamaLLMClient(LLMClient):
+    def __init__(self, model: str = "qwen2.5:0.5b", host: str = "http://localhost:11434"):
         self.model = model
         self.host = host
 
@@ -57,8 +60,8 @@ class OllamaLLMClient(LLMClient):
         resp.raise_for_status()
         return resp.json()["message"]["content"]
 
-class APILLMClient(LLMClient):
 
+class APILLMClient(LLMClient):
     def __init__(self, api_key: str, model: str = "gpt-4o-mini", provider: str = "openai"):
         self.api_key = api_key
         self.model = model
@@ -68,3 +71,12 @@ class APILLMClient(LLMClient):
         raise NotImplementedError(
             "Implementar conforme o provedor escolhido (mantendo esta mesma assinatura)."
         )
+
+
+def get_default_client() -> LLMClient:
+    backend = os.environ.get("LLM_BACKEND", "stub").strip().lower()
+    if backend == "ollama":
+        model = os.environ.get("OLLAMA_MODEL", "qwen2.5:0.5b")
+        host = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
+        return OllamaLLMClient(model=model, host=host)
+    return StubLLMClient()
