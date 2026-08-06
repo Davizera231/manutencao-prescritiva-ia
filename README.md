@@ -1,0 +1,208 @@
+# Manutenção Prescritiva com IA
+
+Projeto do Processo Seletivo 02198/2026 — Desenvolvedor Full Stack Pleno (IA e Python) — SENAI/SC.
+
+Pipeline completo: recebe um evento de sensor de vibração, decide se é um problema real
+(ou só um estado operacional), busca ocorrências históricas parecidas (similaridade, não
+classificação fechada), cruza com a documentação técnica da empresa (RAG) e devolve uma
+instrução de correção — **ou recusa explicitamente**, quando não existe documento para o
+problema identificado, em vez de inventar uma resposta.
+
+## Sumário
+
+- [Arquitetura](#arquitetura)
+- [Decisões técnicas e por quê](#decisões-técnicas-e-por-quê)
+- [Estrutura do repositório](#estrutura-do-repositório)
+- [Como rodar](#como-rodar)
+- [Onde cada requisito do enunciado é atendido](#onde-cada-requisito-do-enunciado-é-atendido)
+- [Limitações conhecidas e próximos passos](#limitações-conhecidas-e-próximos-passos)
+
+## Arquitetura
+
+```
+                 ┌─────────────────────┐
+  evento novo    │                     │      banner.csv (histórico)
+  (JSON sensor) →│  1. fault_taxonomy  │←─────────────────────────────┐
+                 │  (normaliza rótulo, │                               │
+                 │  filtra estado x    │                               │
+                 │  falha real)        │                               │
+                 └──────────┬──────────┘                               │
+                             │ falha real                               │
+                             ▼                                          │
+                 ┌─────────────────────┐                                │
+                 │ 2. SimilarityEngine │  k-NN sobre features de sensor │
+                 │   (scikit-learn)    │  normalizadas ─────────────────┘
+                 └──────────┬──────────┘
+                             │ tipo_defeito (decidido pelos DADOS,
+                             │ não pelo texto do rótulo do operador)
+                             ▼
+                 ┌─────────────────────┐        docs/fault_docs (Doc1..6)
+                 │  3. RAGEngine       │←──────────────────────────────┐
+                 │  GATE 1: família    │                                │
+                 │  documentada?       │        ┌─────────────────────┐│
+                 │  GATE 2: score de   │←───────│ DocumentStore       ││
+                 │  retrieval mínimo?  │        │ (TF-IDF por família) ││
+                 └──────────┬──────────┘        └─────────────────────┘│
+                             │ ok / sem_documentacao / recuperacao_fraca
+                             ▼
+                 ┌─────────────────────┐
+                 │ 4. LLMClient        │  Stub (ativo) → Ollama/API (troca 1 linha)
+                 │  gera a instrução   │
+                 └──────────┬──────────┘
+                             ▼
+                 Tipo de defeito · Quantidade de ocorrências ·
+                 Frequência de ocorrências · Instruções de solução
+                             │
+                             ▼
+                 ┌─────────────────────┐
+                 │ app/dashboard.py    │  Streamlit: estatísticas + chat +
+                 │                     │  cadastro de novo documento
+                 └─────────────────────┘
+```
+
+Módulos (`src/`): `fault_taxonomy.py` → `data_processing.py` → `similarity_engine.py` →
+`document_store.py` → `llm_client.py` → `rag_engine.py` → `pipeline.py` (orquestra tudo).
+
+### Arquitetura técnica de implantação industrial
+
+- **On-premise, dentro ou próximo da rede OT.** Sensores/PLCs ficam na rede OT; o servidor
+  que roda `SimilarityEngine` + `DocumentStore` + LLM local fica numa zona segregada
+  (referência: modelo de segmentação Purdue), trocando dados com o banco corporativo (IT)
+  só pelos canais liberados por firewall industrial. Isso evita que dado de sensor da planta
+  saia para fora, e funciona mesmo se a fábrica tiver internet instável/restrita.
+- **Hardware alvo definido no enunciado:** estação comercial, até 32GB RAM + GPU 16GB VRAM
+  dedicados, para a **inferência final** (o treino pode usar HPC à parte).
+- **LLM local dimensionado pra esse teto:** um modelo na faixa de 7–14B parâmetros
+  quantizado (Q4_K_M, ~4-9GB de VRAM) cabe com folga em 16GB, deixando espaço pro contexto.
+  Levantamento feito em 05/08/2026 aponta Qwen 3 14B (via Ollama) como boa relação
+  custo/benefício pra esse teto, com Gemma 3 12B como alternativa mais forte em português.
+  Ver `src/llm_client.py` (`OllamaLLMClient`, pronto pra ativar).
+- **Por que o protótipo usa um Stub em vez do LLM local de verdade:** o ambiente onde este
+  projeto foi montado tinha pouco disco disponível pra baixar um modelo de vários GB.
+  `StubLLMClient` gera a instrução de forma extrativa/determinística a partir dos mesmos
+  trechos que um LLM real receberia — o pipeline roda fim a fim e é 100% demonstrável sem
+  depender de download nem de chave de API. Trocar para produção é alterar 1 linha
+  (`RAGEngine(doc_store, llm_client=OllamaLLMClient())`), sem tocar no resto do pipeline.
+
+## Decisões técnicas e por quê
+
+Cada decisão abaixo foi tomada assim de propósito — são as perguntas mais prováveis da
+entrevista, então ficam documentadas aqui com o raciocínio, não só o "o quê".
+
+**k-NN em vez de classificador fechado.** O enunciado é explícito: a solução "não depende
+necessariamente da classificação prévia de falhas conhecidas". k-NN devolve evidência (os
+vizinhos, com distância e data), não só um rótulo — e degrada com honestidade (confiança
+baixa) quando o evento novo não parece com nada do histórico, em vez de forçar uma classe.
+
+**O JSON de entrada tem um campo `fault`, mas o sistema não confia cegamente nele.**
+O exemplo do enunciado já vem com `"fault":"cocked_rotor_2"` preenchido — interpretamos como
+a anotação do operador, uma pista, não uma verdade absoluta. `pipeline.py` roda o motor de
+similaridade sobre os **dados de sensor** e é ele quem decide o `tipo_defeito` final. Isso
+foi validado na prática: o evento id 36491 veio rotulado pelo operador como `cocked_rotor`,
+mas o motor de similaridade (robusto a variações de k de 3 a 31) aponta `desalinhado` com
+confiança 0.4 — as duas assinaturas de vibração realmente se sobrepõem nessa região do
+dataset (ver `notebooks/01_eda.ipynb`, Seção 4). Fica registrado como comportamento
+esperado, não bug: o sistema corrige/questiona o operador quando o dado não bate.
+
+**TF-IDF em vez de embeddings neurais pros documentos.** Corpus pequeno (6 documentos,
+~180 chunks) com vocabulário técnico bem específico por categoria — TF-IDF + cosseno já
+separa bem, sem custar um download de modelo de centenas de MB nem dependência de torch
+(o ambiente de prototipagem tinha pouco disco). Documentado como troca consciente: para
+uma base maior ou com mais sobreposição de vocabulário, o próximo passo é
+sentence-transformers + Chroma/Qdrant, sem mudar a interface de `DocumentStore`.
+
+**Retrieval restrito por família, não busca aberta entre documentos.** Testamos busca
+aberta com a query "eccentric_rotor rotor excentrico" e ela pontuou 0.345 contra o Doc6
+(cocked rotor) — as duas falhas compartilham a palavra "rotor" e quase geraram um falso
+positivo (citar o documento errado). Como a família já vem decidida de forma determinística
+pelo motor de similaridade, `retrieve_for_family()` restringe a busca textual aos chunks
+daquela família — ela só precisa decidir qual trecho citar, não competir entre documentos.
+
+**Anti-alucinação em duas camadas (`rag_engine.py`).** GATE 1 (duro): a família precisa
+estar em `DOCUMENTED_FAULT_FAMILIES` — checagem determinística, não depende de nenhum score.
+GATE 2 (retrieval, defesa em profundidade): mesmo com família documentada, se o melhor
+trecho recuperado tiver score abaixo de 0.08 (calibrado testando os 9 tipos documentados
+contra uma pergunta irrelevante — ver `notebooks` e commits de teste), a resposta não
+inventa, sinaliza revisão manual. As 3 famílias reais confirmadas sem documento
+(`eccentric_rotor`, `ventoinha`, `falta_fase`) não são um cenário de teste artificial — juntas
+somam ~18% de todas as linhas de falha do dataset real.
+
+**151 rótulos brutos → taxonomia normalizada (`fault_taxonomy.py`).** O dataset real tem
+muito mais ruído do que os "5 estados + resto é falha" do enunciado: metadados de bancada
+colados no nome (`_pos_2`, `_adxl_0/1`, `_carga`, `_novo`/`_antigo`) e erros de digitação
+(`dedesbalanceado_adxl_1`, `cockecocked_adxl_0`). A normalização foi validada contra os
+166.796 registros reais: 100% classificados, zero `NAO_MAPEADO`.
+
+## Estrutura do repositório
+
+```
+├── app/
+│   └── dashboard.py          # Streamlit -- camada de apresentação
+├── data/                     # coloque banner.csv aqui (não versionado, ver .gitignore)
+├── docs/
+│   ├── fault_docs/            # Doc1..Doc6.pdf originais (fornecidos no case)
+│   └── fault_docs_txt/        # texto extraído (usado pelo DocumentStore)
+├── notebooks/
+│   └── 01_eda.ipynb          # EDA já executada, com achados documentados
+├── scripts/
+│   └── build_notebook.py     # como o notebook foi gerado (reprodutibilidade)
+├── src/
+│   ├── fault_taxonomy.py     # normalização dos 151 rótulos brutos
+│   ├── data_processing.py    # carga do CSV + features
+│   ├── similarity_engine.py  # k-NN sobre histórico de falhas
+│   ├── document_store.py     # TF-IDF sobre os documentos orientativos
+│   ├── llm_client.py         # Stub (ativo) + esqueletos Ollama/API
+│   ├── rag_engine.py         # recuperação + geração + regra de recusa
+│   └── pipeline.py           # orquestra tudo (usado pelo dashboard e pelos testes)
+├── tests/
+│   └── test_scenarios.py     # os 3 cenários obrigatórios + 1 caso extra
+├── requirements.txt
+└── README.md
+```
+
+## Como rodar
+
+```bash
+python -m venv .venv && source .venv/bin/activate   # ou o equivalente no Windows
+pip install -r requirements.txt
+
+# 1. coloque o banner.csv fornecido em data/banner.csv
+
+# 2. rode os 3 cenários obrigatórios (prova que o pipeline funciona fim a fim)
+python -m tests.test_scenarios
+
+# 3. suba o dashboard
+streamlit run app/dashboard.py
+```
+
+A notebook `notebooks/01_eda.ipynb` já foi executada (outputs salvos) — pode só abrir e ler,
+ou rodar de novo (`jupyter notebook` / VS Code / Colab).
+
+## Onde cada requisito do enunciado é atendido
+
+| Requisito do enunciado | Onde |
+|---|---|
+| Arquitetura da solução | Este README, seção "Arquitetura" |
+| Arquitetura técnica de implantação industrial | Seção "Arquitetura técnica de implantação industrial" |
+| Tratamento dos documentos fornecidos | `src/document_store.py` (chunking + TF-IDF + ingestão incremental) |
+| Modelo de linguagem para auxiliar na correção | `src/llm_client.py` + `src/rag_engine.py` |
+| Só responder o que tem documento (recusa) | `RAGEngine.generate_instruction` — GATE 1 e GATE 2 |
+| Apresentação visual (dashboard/gráficos/chat) | `app/dashboard.py` |
+| Tipo de defeito / quantidade / frequência / contexto | `SimilarityEngine.analyze_event` |
+| Novos documentos orientativos via interação | `DocumentStore.add_document` + seção 3 do dashboard |
+| Demonstração com dados de teste | `tests/test_scenarios.py` (IDs fixos e reprodutíveis) |
+
+## Limitações conhecidas e próximos passos
+
+- `StubLLMClient` é extrativo/determinístico, não um LLM de verdade — trocar por
+  `OllamaLLMClient` (já implementado, só falta `ollama pull qwen3:14b` no ambiente de
+  produção) é o primeiro próximo passo.
+- k-NN com voto majoritário simples é sensível em regiões onde duas famílias se
+  sobrepõem (ver "lote antigo" na EDA, Seção 4) — próximo passo natural é ponderar o voto
+  pelo inverso da distância, ou investigar a causa da diferença entre lotes de coleta.
+- TF-IDF é suficiente para 6 documentos; não escala indefinidamente — migrar para
+  embeddings neurais (sentence-transformers) + Chroma/Qdrant se a base documental crescer
+  muito ou passar a ter mais sobreposição de vocabulário entre categorias.
+- Diferenciais não implementados por prioridade de prazo: API própria (FastAPI) e
+  deploy containerizado (Docker) — a interface de `pipeline.analyze_new_event()` já foi
+  desenhada pensando em virar endpoint de API sem refatoração.
