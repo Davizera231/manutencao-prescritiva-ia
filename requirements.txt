@@ -1,0 +1,16 @@
+# Núcleo do pipeline
+pandas>=2.0
+scikit-learn>=1.3
+numpy>=1.24
+
+# Dashboard / apresentação
+streamlit>=1.30
+
+# EDA (notebooks/01_eda.ipynb)
+nbformat>=5.9
+ipykernel>=6.29
+nbclient>=0.9
+matplotlib>=3.7
+
+# Só necessário se trocar o StubLLMClient pelo OllamaLLMClient (src/llm_client.py)
+# requests>=2.31
