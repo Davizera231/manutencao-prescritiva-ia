@@ -214,7 +214,7 @@ data\banner.csv
 ### 5. Validar a instalação
 
 ```powershell
-python tests/test_scenarios.py
+python -m tests.test_scenarios
 ```
 Deve finalizar exibindo os 4 cenários de teste processados sem erro.
 
