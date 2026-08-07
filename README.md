@@ -172,23 +172,94 @@ colados no nome (`_pos_2`, `_adxl_0/1`, `_carga`, `_novo`/`_antigo`) e erros de 
 └── README.md
 ```
 
-## Como rodar
+## Como rodar (Windows)
 
-```bash
-python -m venv .venv && source .venv/bin/activate   # ou o equivalente no Windows
-pip install -r requirements.txt
+Passo a passo completo, do zero, para instalar e executar o projeto em outra máquina.
 
-# 1. coloque o banner.csv fornecido em data/banner.csv
+### 1. Pré-requisitos
 
-# 2. rode os 3 cenários obrigatórios (prova que o pipeline funciona fim a fim)
-python -m tests.test_scenarios
+- Python 3.10 ou superior instalado ([python.org/downloads](https://www.python.org/downloads/)).
+- Confirmar instalação:
+  ```powershell
+  python --version
+  ```
 
-# 3. suba o dashboard
-streamlit run app/dashboard.py
+### 2. Obter o código
 
-# opcional -- ativa o LLM local de verdade em vez do stub (ver "Arquitetura técnica")
-# LLM_BACKEND=ollama OLLAMA_MODEL=qwen2.5:0.5b streamlit run app/dashboard.py
+```powershell
+git clone <url-do-repositorio>
+cd manutencao-prescritiva-ia
 ```
+
+### 3. Instalar dependências
+
+```powershell
+pip install -r requirements.txt
+```
+
+Confirmar que o Streamlit foi instalado:
+```powershell
+pip show streamlit
+```
+
+> No Windows, o comando `streamlit` isolado pode não ser reconhecido caso a pasta de scripts do Python não esteja no PATH. Por isso, todos os comandos abaixo usam a forma `python -m streamlit`, que funciona independente do PATH.
+
+### 4. Preparar os dados
+
+Copiar o arquivo `banner.csv` para dentro da pasta `data/` (não é versionado no Git):
+```
+data\banner.csv
+```
+
+### 5. Validar a instalação
+
+```powershell
+python tests/test_scenarios.py
+```
+Deve finalizar exibindo os 4 cenários de teste processados sem erro.
+
+### 6. Executar o dashboard
+
+```powershell
+python -m streamlit run app/dashboard.py
+```
+
+Na primeira execução, o Streamlit pode pedir um e-mail de cadastro. Apertar Enter em branco pula a etapa. Para evitar esse prompt permanentemente:
+```powershell
+mkdir "$env:USERPROFILE\.streamlit" -Force
+'[general]' | Set-Content "$env:USERPROFILE\.streamlit\credentials.toml"
+'email = ""' | Add-Content "$env:USERPROFILE\.streamlit\credentials.toml"
+```
+
+O dashboard abre automaticamente em `http://localhost:8501`.
+
+### 7. (Opcional) Ativar o LLM real via Ollama
+
+Por padrão, a geração de instruções usa um cliente stub (baseado em regras), sem depender de infraestrutura externa. Para usar um modelo de linguagem real rodando localmente:
+
+1. Instalar o Ollama: [ollama.com/download/windows](https://ollama.com/download/windows).
+2. Abrir um terminal novo (necessário para carregar o PATH atualizado) e baixar o modelo:
+   ```powershell
+   ollama pull qwen2.5:0.5b
+   ```
+3. Confirmar que o serviço está no ar:
+   ```powershell
+   curl http://localhost:11434/api/tags
+   ```
+4. Ativar o backend antes de subir o dashboard, no mesmo terminal:
+   ```powershell
+   $env:LLM_BACKEND="ollama"
+   python -m streamlit run app/dashboard.py
+   ```
+
+### 8. Problemas comuns
+
+| Sintoma | Causa provável | Solução |
+|---|---|---|
+| `streamlit : O termo 'streamlit' não é reconhecido...` | Pasta de scripts do Python fora do PATH | Usar `python -m streamlit run app/dashboard.py` em vez de `streamlit run ...` |
+| Terminal trava pedindo "Email:" | Primeira execução do Streamlit | Enter em branco, ou criar o `credentials.toml` (passo 6) |
+| `ERROR: Invalid requirement: '$env:LLM_BACKEND=...'` ao instalar dependências | Comando de terminal colado por engano dentro do `requirements.txt` | Abrir o arquivo e remover a linha, deixando só nomes de pacotes |
+| Resposta mostra `[gerado por StubLLMClient...]` mesmo com Ollama ativo | Variável de ambiente definida em terminal/sessão diferente do `streamlit run` | Rodar `$env:LLM_BACKEND="ollama"` e o `streamlit run` na mesma sessão de terminal |
 
 A notebook `notebooks/01_eda.ipynb` já foi executada (outputs salvos) — pode só abrir e ler,
 ou rodar de novo (`jupyter notebook` / VS Code / Colab).
@@ -241,3 +312,6 @@ ou rodar de novo (`jupyter notebook` / VS Code / Colab).
   padrão passa a ser o menor prático (`qwen2.5:0.5b`) em vez de um modelo grande de 14B só
   citado em documentação -- prioriza o que dá pra rodar/testar de fato sobre o que parece
   melhor no papel.
+- **v0.4.0** — guia "Como rodar" reescrito para Windows passo a passo (pré-requisitos,
+  obtenção do código, dependências, dados, validação, execução, ativação opcional do
+  Ollama), com seção de problemas comuns cobrindo os erros mais frequentes de instalação.
